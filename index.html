@@ -10,30 +10,90 @@
 html,body{margin:0;height:100%;background:#0f1210;color:#f2f4ef;font:16px/1.5 system-ui,sans-serif}
 iframe{border:0;width:100%;height:100%;display:block}
 p{padding:40px 24px;text-align:center}
+form{max-width:320px;margin:auto;padding:48px 20px}
+h1{font-size:22px;margin:0 0 4px}
+label{display:block;margin:18px 0 6px}
+input[type=password],input[type=text]{box-sizing:border-box;width:100%;font:inherit;padding:12px;border-radius:10px;border:1px solid #46503f;background:#191e1a;color:inherit}
+.op{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:14px;color:#a7ada3}
+button{width:100%;margin-top:18px;padding:13px;border:0;border-radius:10px;background:#7ee29a;color:#0f1210;font:inherit;font-weight:700}
+#erro{color:#f2c14e;min-height:1.5em;margin-top:12px}
+[hidden]{display:none}
 </style>
 </head>
 <body>
 <p id="aviso">Abrindo o seu painel…</p>
+<form id="entrada" hidden>
+<h1>Seu painel</h1>
+<div>CT Pedro Bispo</div>
+<label for="senha">Senha que o treinador enviou</label>
+<input id="senha" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+<label class="op"><input id="ver" type="checkbox"> Mostrar a senha</label>
+<label class="op"><input id="lembrar" type="checkbox"> Lembrar neste celular (só se ele for seu)</label>
+<button>Abrir</button>
+<div id="erro" role="alert"></div>
+</form>
 <script>
 const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-async function abrir() {
-  const aviso = document.getElementById('aviso');
+const el = (id) => document.getElementById(id);
+// Celular costuma pôr maiúscula, espaço ou acento: tudo vira o formato da senha.
+const limpar = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, '-');
+
+async function decifrar(dados, chave, senha) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(senha), 'PBKDF2', false, ['deriveKey']);
+  const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(chave), iterations: 600000 }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  return crypto.subtle.decrypt({ name: 'AES-GCM', iv: dados.slice(0, 12) }, k, dados.slice(12));
+}
+
+function mostrar(claro) {
+  const quadro = document.createElement('iframe');
+  quadro.title = 'Seu painel';
+  quadro.sandbox = ''; // o painel é só leitura: nenhum script roda dentro dele
+  quadro.srcdoc = new TextDecoder().decode(claro);
+  document.body.replaceChildren(quadro);
+}
+
+function guardado(nome, valor) {
   try {
-    const [id, chave] = location.hash.slice(1).split('.');
+    if (valor === undefined) return localStorage.getItem(nome);
+    if (valor === null) localStorage.removeItem(nome);
+    else localStorage.setItem(nome, valor);
+  } catch { /* navegador sem armazenamento: só pede a senha de novo */ }
+  return null;
+}
+
+async function abrir() {
+  const aviso = el('aviso');
+  let dados, id, chave;
+  try {
+    [id, chave] = location.hash.slice(1).split('.');
     if (!/^[\w-]+$/.test(id || '') || !chave) throw new Error('link incompleto');
     const resposta = await fetch(`d/${id}.bin`, { cache: 'no-store' });
     if (!resposta.ok) throw new Error('não encontrado');
-    const dados = new Uint8Array(await resposta.arrayBuffer());
-    const k = await crypto.subtle.importKey('raw', bytes(chave), 'AES-GCM', false, ['decrypt']);
-    const claro = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: dados.slice(0, 12) }, k, dados.slice(12));
-    const quadro = document.createElement('iframe');
-    quadro.title = 'Seu painel';
-    quadro.sandbox = ''; // o painel é só leitura: nenhum script roda dentro dele
-    quadro.srcdoc = new TextDecoder().decode(claro);
-    document.body.replaceChildren(quadro);
+    dados = new Uint8Array(await resposta.arrayBuffer());
   } catch {
     aviso.textContent = 'Não foi possível abrir. Use o link completo que o seu treinador enviou.';
+    return;
   }
+  const nome = 'painel-' + id;
+  const salva = guardado(nome);
+  if (salva) {
+    try { return mostrar(await decifrar(dados, chave, salva)); } catch { guardado(nome, null); }
+  }
+  aviso.hidden = true;
+  el('entrada').hidden = false;
+  el('ver').onchange = (e) => { el('senha').type = e.target.checked ? 'text' : 'password'; };
+  el('entrada').onsubmit = async (e) => {
+    e.preventDefault();
+    el('erro').textContent = 'Abrindo…';
+    const senha = limpar(el('senha').value);
+    try {
+      const claro = await decifrar(dados, chave, senha);
+      if (el('lembrar').checked) guardado(nome, senha);
+      mostrar(claro);
+    } catch {
+      el('erro').textContent = 'Senha incorreta. Confira e tente de novo.';
+    }
+  };
 }
 addEventListener('hashchange', () => location.reload());
 abrir();
