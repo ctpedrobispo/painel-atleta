@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Seu painel · CT Pedro Bispo</title>
+<style>
+html,body{margin:0;height:100%;background:#0f1210;color:#f2f4ef;font:16px/1.5 system-ui,sans-serif}
+iframe{border:0;width:100%;height:100%;display:block}
+p{padding:40px 24px;text-align:center}
+</style>
+</head>
+<body>
+<p id="aviso">Abrindo o seu painel…</p>
+<script>
+const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+async function abrir() {
+  const aviso = document.getElementById('aviso');
+  try {
+    const [id, chave] = location.hash.slice(1).split('.');
+    if (!/^[\w-]+$/.test(id || '') || !chave) throw new Error('link incompleto');
+    const resposta = await fetch(`d/${id}.bin`, { cache: 'no-store' });
+    if (!resposta.ok) throw new Error('não encontrado');
+    const dados = new Uint8Array(await resposta.arrayBuffer());
+    const k = await crypto.subtle.importKey('raw', bytes(chave), 'AES-GCM', false, ['decrypt']);
+    const claro = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: dados.slice(0, 12) }, k, dados.slice(12));
+    const quadro = document.createElement('iframe');
+    quadro.title = 'Seu painel';
+    quadro.sandbox = ''; // o painel é só leitura: nenhum script roda dentro dele
+    quadro.srcdoc = new TextDecoder().decode(claro);
+    document.body.replaceChildren(quadro);
+  } catch {
+    aviso.textContent = 'Não foi possível abrir. Use o link completo que o seu treinador enviou.';
+  }
+}
+addEventListener('hashchange', () => location.reload());
+abrir();
+</script>
+</body>
+</html>
